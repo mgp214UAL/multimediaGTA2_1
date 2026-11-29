@@ -32,7 +32,7 @@ class Temporal_MDCT(Stereo_Coding):
         self.mdct_matrix = np.cos((np.pi / self.N) * (n + 0.5 + self.N / 2.0) * (k + 0.5)) * np.sqrt(2.0 / self.N)
 
         if self.window_name == "rectangular":
-            self.window = np.ones(2 * self.N, dtype=np.float64)
+            self.window = np.ones(2 * self.N, dtype=np.float64) / np.sqrt(2.0)
         elif self.window_name == "sine":
             self.window = np.sin((np.pi / (2.0 * self.N)) * (n + 0.5))
         elif self.window_name == "kbd":
