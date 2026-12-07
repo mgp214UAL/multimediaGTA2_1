@@ -1,213 +1,187 @@
-# Perceptual Quantization
+# Entropy Coding in the Subband Domain
 
 [Vicente González Ruiz](https://vicente-gonzalez-ruiz.github.io/)& [Savíns Puertas Martín](https://hpca.ual.es/~savins/)
 
-November 19, 2026
+December 3, 2026
 
-### Contents
+### 1 Description
 
-1 [A model of the Threshold of (Human) Hearing](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#a-model-of-the-threshold-of-human-hearing)
+The data (entropy) compressor used so far only takes into account that the samples
+(or coefficients, depending on whether we use the transform(s)) that, when
+compressed by byte planes, may contain a significant number of zeros, thus
+increasing the compression ratio. Furthermore, we know that the coefficients
+tend towards zero as their frequency increases, even without perceptual
+quantization.
 
-2 [Bark Scale (BS)](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#bark-scale-bs)
 
-3 [Considering the DWT’s dyadic decomposition](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#considering-the-dwts-dyadic-decomposition)
+### 2 What you have to do?
 
-4 [Considering the WPT linear decomposition)](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#considering-the-wpt-linear-decomposition)
+Implement an entropy coding algorithm, based on RLE (Run-Length Encoding), that
+exploits the fact that, starting from a certain coefficient (always beginning with the
+lowest frequencies), and processing the coefficients by byte planes, from a certain
+point onward, all the remaining bytes in that bytes-plane are zero. To do
+this:
 
-5 [Considering the MDCT high-resolution linear decomposition](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#considering-the-mdct-highresolution-linear-decomposition)
+1. Make all coefficients non-negative using the [zigzag](https://en.wikipedia.org/wiki/Variable-length_quantity#Zigzag_encoding) mapping
 
-6 [Not everyone hears the same way](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#not-everyone-hears-the-same-way)
+   z={2xifx≥0,−2x−1ifx<0,
 
-7 [Quantization noise](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#quantization-noise)
+   that interleaves positive and negative values (0→0, −1→1, 1→2, −2→3, 2→4, …), and that must be
+    inverted during decoding. Using 24-bit integers, the smallest offset that makes
+    all coefficients non-negative is 223=8388608 (80 00 00 in hexadecimal), which, for
+    example, would map 0 to 80 00 00 and −1 to 7F FF FF. Unlike adding this
 
-8 [Lossy and near-lossless encoding](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#lossy-and-nearlossless-encoding)
 
-9 [Deliverables](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#deliverables)
 
-10 [Resources](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#resources)
+    offset, the zigzag mapping preserves the 00-bytes in the most significant
+    byte-planes of the coefficients with small magnitude, independently of their
+    sign:
 
-### 1 A model of the Threshold of (Human) Hearing
 
-Psychoacoustics (see [the sound](https://vicente-gonzalez-ruiz.github.io/the_sound/), [the human auditory system](https://vicente-gonzalez-ruiz.github.io/human_auditory_system/), and [the human sound\\
-perception](https://vicente-gonzalez-ruiz.github.io/human_sound_perception/)) has determined that the HAS (Human Auditory System) has a
-sensitivity that depends on the frequency of the sound. Such behaviour is described
-by the so called ToH ( [Threshold of (Human) Hearing](https://en.wikipedia.org/wiki/Absolute_threshold_of_hearing)). This basically means that
-some subbands (intervals of frequencies) can be quantized with a larger quantization
-step than others without a noticeable increase (from a perceptual perspective) of the
-quantization noise \[ [2](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#Xsayood2017introduction)\]. In other words, the threshold of hearing tells us how much
-noise you can hide in each subband.
 
-![](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/graphics/ToHH.svg)
 
-Figure 1: A model for the threshold of human hearing.
 
-A good approximation of ToH for a 20-year-old person can be obtained with \[ [1](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#Xbosi2003intro)\]
 
-(1)T(f),\[dB\]=3.64(f\[kHz\])−0.8−6.5,e−0.6(f\[kHz\]−3.3)2+10−3(f\[kHz\])4.
+   ```
+        x      Two’s complement  Offset (+2^23)  Zigzag
+        ------ ----------------- --------------- ---------
+             0 00 00 00          80 00 00        00 00 00
+             5 00 00 05          80 00 05        00 00 0A
+            -1 FF FF FF          7F FF FF        00 00 01
+            -5 FF FF FB          7F FF FB        00 00 09
+           300 00 01 2C          80 01 2C        00 02 58
+          -300 FF FE D4          7F FE D4        00 02 57
+   ```
 
-This equation has been plotted in Fig. [1](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#a-model-for-the-threshold-of-human-hearing).
 
+    Using int32 NumPy arrays, the zigzag mapping can be computed as
+    `z = (x << 1) ^ (x >> 31)`, and its inverse as `x = (z >> 1) ^ -(z & 1)`.
 
-### 2 Bark Scale (BS)
 
-The frequency resolution of the HAS is finite. This basically means that two tonal
-sounds almost sound the same when they have similar frequencies. Moreover, the
-minimal distance in frequency to confuse both depends on their frequencies: if the
-frequency is low, the distance must be smaller. Such behaviour can be described by
-the [Bark scale](https://en.wikipedia.org/wiki/Bark_scale) (see also [this](https://ccrma.stanford.edu/~jos/bbt/Bark_Frequency_Scale.html)), where as it can be seen, the size of the “critical” bands
-increases with the frequency.
+2. Using the byte FF as a zero-escape marker, implement this “byte stuffing”
+    technique:
 
-Considering both concepts, the ToH and the BS, we can improve (subjectively)
-the quality of the sound for a given bit-rate. The idea is to use a different QSS
-for each critical band. The QSSs should resemble the ToH curve, and the
-bandwidth of the subbands should follow the tendency of the size of the critical
-bands.
 
 
-### 3 Considering the DWT’s dyadic decomposition
 
-The number of subbands generated by the DWT is
 
-(2)NDWT=LDWT+1,
 
-where LDWT is the number of levels of the DWT \[ [3](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#Xvetterli1995wavelets)\]. Notice that, except for the lNlevels
-subband (the lowest-pass frequency of the decomposition), it holds that
+   ```
+        Example                    Original Data    Stuffed/Encoded Data Comment
+        -------------------------- ---------------- -------------------- -------------------------------------
+        Normal data                [05, 12, 08]     [05, 12, 08]         Neither compression nor expansion :-|
+        Data has the marker        [05, FF, 08]     [05, FF, 01, 08]     Expansion :-(
+        End with zeros             [05, 00, 00, 00] [05, FF, 00]         Compression :-)
+        End with ones (unexpected) [05, 01, 01, 01] [05, 01, 01, 01]     Neither compression nor expansion :-|
+        Stuffed data               [05, FF, 01, 08] [05, FF, 01, 01, 08] Expansion :-(
+   ```
 
-(3)W(ws)=12W(ws−1),
 
-being W(⋅) the bandwidth of the corresponding subband. Therefore, considering that
-(by default, in InterCom) the bandwidth of the audio signal is 22050 Hz, the bandwidth W(w1)=22050/2
-Hz, W(w2)=22050/4, etc. It is also true that (see [InterCom: a Real-Time Digital Audio Full-Duplex\\
-Transmitter/Receiver](https://github.com/Tecnologias-multimedia/InterCom/blob/master/docs/2-hours_seminar.ipynb))
+    Since FF is used as a marker (FF 00 means “zeros until the end of the
+    byte-plane”), an FF that appears in the data would be confused with it during
+    decoding, so the stuffing byte 01 is appended after it (FF 01) to indicate that it
+    is a literal FF. Obviously, the decoded data should exactly match the original
+    data.
 
-(4)W(lLDWT)=W(wLDWT).
 
-Unfortunately, as it can be seen, the DWT does not provide a good decomposition
-if we want to use a different QSS for each critical band (NDWT is generally too
-small[1](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#fn1x0)
-and the size of the subbands does not resemble the BS critical bands).
+3. Encode each RLE-encoded byte-plane using DEFLATE.
 
+Test also other general-purpose data compressors instead of [zlib](https://docs.python.org/3/library/zlib.html), and compare
+them in speed and compression ratio. Notice that the byte-planes are small (a few
+KB), so the overhead of the headers and the lack of a “warmed-up” dictionary can be
+significant. Some alternatives are:
 
 
+1. [Zstandard](https://pypi.org/project/zstandard/) (also available as compression.zstd since Python 3.14): fast
+    and with a high compression ratio. It allows to train a dictionary with
+    sample data, which is especially useful for small blocks.
 
+2. [Blosc2](https://www.blosc.org/python-blosc2/): designed for numerical arrays. Its shuffle filter splits the data into
+    byte-planes (or bit-planes) before compressing them with LZ4, Zstd or
+    zlib.
 
-### 4 Considering the WPT linear decomposition)
+3. [LZ4](https://pypi.org/project/lz4/): the fastest, but with a lower compression ratio.
 
-The WPT is an extension of the DWT where the 2-channels PRFB is applied also
-recursively to the high frequencies (see Milestone [Transform Coding for\\
-Redundancy Removal](https://tecnologias-multimedia.github.io/contents/transform_coding/)). Now, the number of subbands generated by the WPT is
 
-(5)NWPT=2LWPT,
 
-where LWPT is the number of levels of the WPT \[ [3](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#Xvetterli1995wavelets)\].
 
-Notice that, in this case, NWPT can be much larger than NDWT, and it is hold that
+4. [Brotli](https://pypi.org/project/Brotli/): high compression ratio, but slow at its highest levels.
 
-(6)W(ws)=W(ws−1)∀s,
+5. [LZMA](https://docs.python.org/3/library/lzma.html) and [bzip2](https://docs.python.org/3/library/bz2.html): high compression ratio, but probably too slow for real
+    time.
 
-i.e., all the WPT subbands have the same bandwidth.
+6. [ISA-L](https://pypi.org/project/isal/): a faster drop-in replacement of zlib (same DEFLATE format).
 
+#### Optional: using a preset dictionary (zdict)
 
-### 5 Considering the MDCT high-resolution linear decomposition
+DEFLATE accepts a preset dictionary ( [zdict](https://docs.python.org/3/library/zlib.html#zlib.compressobj)), a sequence of up to 32 KB that both,
+the compressor and the decompressor, load in their sliding window before processing
+the data. Thus, the LZ77 stage can find matches in the dictionary from the very first
+byte of the byte-plane. Notice that:
 
-The MDCT generates a total of N coefficients for 2N samples, but because it is computed
-in an overlapping manner, in the end we have N subbands for each N input samples.
-Therefore, each MDCT coefficient represents a subband (for a chunk size of N samples)
-with a width of fs/2/N Hz. Therefore, MDCT offers a better spectral resolution than DWT
-and WPT.
+- The dictionary only helps the LZ77 stage: the Huffman tables are still
+   computed and sent in each block. Therefore, the data must contain exact
+   copies of byte sequences of the dictionary (having similar statistics is not
+   enough).
 
+- Both ends must use the same dictionary (in raw mode, wbits=-15, no
+   dictionary identifier is transmitted).
 
-### 6 Not everyone hears the same way
+- Closer matches are cheaper, so the most useful content should be placed
+   at the end of the dictionary.
 
-The ToH curve \[ [1](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#Xbosi2003intro)\] varies between individuals:
+In Python:
 
 
-1. In general, women hear better than men.
 
-2. With age, we lose sensitivity to high frequencies.
 
-3. Exposure to loud noises over time can elevate the ToH, especially in
-    individuals exposed to loud sound.
+```
+import zlib
 
+# Compressor: built once, and copied for each byte-plane
+base = zlib.compressobj(9, zlib.DEFLATED, -15, zdict=dictionary)
+c = base.copy()  # avoids processing the dictionary again
+compressed = c.compress(plane) + c.flush()
 
+# Decompressor
+d = zlib.decompressobj(-15, zdict=dictionary)
+plane = d.decompress(compressed) + d.flush()
+```
 
+Try (at least) these two alternatives:
 
-4. Auditory training can help to detect sounds at lower intensities or
-    distinguish subtle nuances in tone.
 
-And this can be said without considering your local audio
-infrastructure.[2](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#fn2x0)
+1. Static dictionaries: one for each byte-plane, built offline from
+    RLE-encoded byte-planes of some recordings, and shared by both
+    interlocutors. Robust against packet losses.
 
-### 7 Quantization noise
+2. Dynamic dictionaries: use the same (RLE-encoded) byte-plane of the
+    previous chunk as the dictionary, exploiting the temporal correlation
+    between consecutive chunks. Notice that, if the previous chunk is lost
+    (or arrives late), the current chunk cannot be decoded. Propose (and
+    implement) a solution for this problem (for example, indicating in the
+    header the number of the reference chunk, using an older reference chunk,
+    or sending periodically chunks compressed without a dictionary).
 
-A uniform quantizer with step Δk in the k-th subband introduces an error that, for a
-sufficiently fine quantization, is approximately uniformly distributed in \[−Δk/2,Δk/2\]. Its power is
-therefore[3](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#fn3x0)
-(see Milestone [Bit-rate Control](https://tecnologias-multimedia.github.io/contents/BR_control/))
+Measure the length of the compressed byte-planes with and without dictionary, for each
+byte-plane and as a function of the quantization step size.
 
-(7)σk2=Δk212.
 
-The quantization noise is inaudible if, in each subband, its power does not exceed
-the threshold of hearing for that subband. Let Pk be that maximum allowed power,
-obtained from the ToH model evaluated at the center frequency fk of the subband and
-converted from dB to linear scale:
+### 3 Deliverables
 
-(8)Pk=10T(fk)/10,
+A new InterCom layer named `zero_coding.py` (do not modify `DEFLATE_raw.py`.).
+Write the code in a notebook, along with an evaluation of all the encoding techniques
+you have tested.
 
-where T(fk) is the value of the ToH curve evaluated at fk. Requiring σk2≤Pk gives
 
-(9)Δk≤12Pk.
 
-This expression relates the ToH curve to the quantization step size (QSS) of each
-subband: where the ear is less sensitive (larger Pk), a larger QSS can be used, and vice
-versa.
 
-Notice that the ToH is the threshold in silence. In the presence of a signal,
-masking raises the audible threshold, so Eq. (9) is
-a conservative choice. If the target bit-rate does not allow Δk to satisfy
-this condition (the inaudibility, Eq. (9)) in every
-subband, a reasonable strategy is to keep the same noise-to-threshold
-ratio[4](https://tecnologias-multimedia.github.io/contents/threshold_of_hearing/#fn4x0)
-(noise power divided by the allowed (threshold) power in the subband):
 
-(10)NTRk=σ2Pk=Δk212Pk,
+### 4 Resources
 
-in all subbands, that is, to scale all the Δk by a common factor, rather than
-spreading the noise equally (using the same QSS in all subbands).
+1. [zlib — Compression compatible with gzip](https://docs.python.org/3/library/zlib.html).
 
+2. [RFC 1951: DEFLATE Compressed Data Format Specification](https://www.rfc-editor.org/rfc/rfc1951).
 
-### 8 Lossy and near-lossless encoding
-
-Eq. (9) always will quantize (using a value larger than 1) the very
-low and high frequency subbands, even if the bit-rate control algorithm determines
-that the “master” QSS can be 1, i.e., we don’t need to quantize. For this reason, it
-is proposed—for each subband—to calculate the quantization step size as
-the maximum value between 1 (no quantization) and the value Δk derived
-from Eq. (9). However, the entire curve is first shifted
-downward such that when the "master" Δ (determined by the bit-rate control
-algorithm) is 1, Δk also equals 1 for all subbands. Consequently, as Δ increases (if the
-bit-rate control algorithm so dictates), only those subbands most susceptible to
-quantization will begin to be quantized, while those less susceptible will remain at
-Δk=1.
-
-
-### 9 Deliverables
-
-The module `ToH_WPT_coding.py` implements the idea of perceptual quantization
-after using WPT. Write a new module called `ToH_MDCT_coding.py` that performs
-the same task, but on an audio sequence processed with the MDCT. Make
-sure to allow that if Δ=1, then Δk=1∀k. Use a notebook to generate (write to disk)
-the module `ToH_MDCT_coding.py`, evaluate, and describe the implemented
-algorithm.
-
-
-### 10 Resources
-
- \[1\]M. Bosi and R.E. Goldberd. [Introduction to Digital Audio Coding and\\
- Standards](http://www.pce-fet.com/common/library/books/34/1314_[Marina_Bosi,__Richard_E._Goldberg__(auth.)]_Intro(b-ok.org).pdf). Kluwer Academic Publishers, 2003.
-
- \[2\]K. Sayood. [Introduction to Data Compression](http://rahilshaikh.weebly.com/uploads/1/1/6/3/11635894/data_compression.pdf) [(Slides)](https://people.cs.nctu.edu.tw/~cmliu/Courses/Compression/). Morgan Kaufmann,
- 2017.
-
- \[3\]M. Vetterli and J. Kovačević. [Wavelets and Subband Coding](http://waveletsandsubbandcoding.org/Repository/VetterliKovacevic95_Manuscript.pdf). Prentice-hall,
- 1995.
+3. [RFC 8878: Zstandard Compression and the application/zstd Media\\
+    Type](https://www.rfc-editor.org/rfc/rfc8878).
